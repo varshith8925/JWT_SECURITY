@@ -8,7 +8,9 @@ import java.time.Instant;
 import java.util.Date;
 import javax.crypto.SecretKey;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
 
+@Service
 public class JwtService {
 
 	private final SecretKey signingKey;
@@ -32,6 +34,10 @@ public class JwtService {
 				.expiration(Date.from(issuedAt.plusMillis(expirationMs)))
 				.signWith(signingKey)
 				.compact();
+	}
+
+	public long getExpirationMs() {
+		return expirationMs;
 	}
 
 	public String extractUsername(String token) {

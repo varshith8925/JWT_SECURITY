@@ -2,7 +2,9 @@ package com.security.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.security.security.auth.dto.SignInRequest;
 import com.security.security.auth.dto.SignInResponse;
@@ -14,6 +16,8 @@ import com.security.security.auth.exception.DuplicateUsernameException;
 import com.security.security.auth.exception.InvalidCredentialsException;
 import com.security.security.auth.repository.UserRepository;
 import com.security.security.auth.service.AuthService;
+import com.security.security.security.JwtService;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +27,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.http.MediaType.APPLICATION_JSON;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -34,7 +39,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 		"spring.datasource.driver-class-name=org.h2.Driver",
 		"spring.datasource.username=sa",
 		"spring.datasource.password=",
-		"spring.jpa.database-platform=org.hibernate.dialect.H2Dialect"
+		"spring.jpa.database-platform=org.hibernate.dialect.H2Dialect",
+		"security.jwt.secret=VGhpc0lzQU5vdEFjdHVhbFNlY3JldEtleUZvclRlc3RzIQ==",
+		"security.cookie.secure=false"
 })
 class SecurityApplicationTests {
 
@@ -43,6 +50,9 @@ class SecurityApplicationTests {
 
 	@Autowired
 	private UserRepository userRepository;
+
+	@Autowired
+	private JwtService jwtService;
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -88,7 +98,7 @@ class SecurityApplicationTests {
 	}
 
 	@Test
-	void signupAndSigninEndpointsReturnAccountDetailsWithoutToken() throws Exception {
+	void signupAndSigninSetAuthCookieAndProtectedEndpointAcceptsIt() throws Exception {
 		mockMvc.perform(post("/api/auth/signup")
 						.contentType(APPLICATION_JSON)
 						.content("{\"username\":\"alice\",\"password\":\"strong-pass-123\"}"))
@@ -96,13 +106,34 @@ class SecurityApplicationTests {
 				.andExpect(jsonPath("$.status").value("ACTIVE"))
 				.andExpect(jsonPath("$.password").doesNotExist());
 
-		mockMvc.perform(post("/api/auth/signin")
+		var signinResult = mockMvc.perform(post("/api/auth/signin")
 						.contentType(APPLICATION_JSON)
 						.content("{\"username\":\"alice\",\"password\":\"strong-pass-123\"}"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.username").value("alice"))
 				.andExpect(jsonPath("$.status").value("ACTIVE"))
-				.andExpect(jsonPath("$.accessToken").doesNotExist());
+				.andExpect(jsonPath("$.accessToken").doesNotExist())
+				.andReturn();
+
+		String setCookie = signinResult.getResponse().getHeader("Set-Cookie");
+		assertNotNull(setCookie);
+		assertTrue(setCookie.contains("HttpOnly"));
+		String token = setCookie.substring(setCookie.indexOf('=') + 1, setCookie.indexOf(';'));
+		assertEquals("alice", jwtService.extractUsername(token));
+
+		mockMvc.perform(get("/api/protected").cookie(new Cookie("AUTH_TOKEN", token)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.username").value("alice"))
+				.andExpect(jsonPath("$.message").value("Authenticated"));
+	}
+
+	@Test
+	void protectedEndpointRejectsMissingOrInvalidCookie() throws Exception {
+		mockMvc.perform(get("/api/protected"))
+				.andExpect(status().isUnauthorized());
+
+		mockMvc.perform(get("/api/protected").cookie(new Cookie("AUTH_TOKEN", "invalid")))
+				.andExpect(status().isUnauthorized());
 	}
 
 	@Test
